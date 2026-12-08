@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
@@ -42,7 +43,7 @@ public class SystemPackageController {
             @RequestParam(required = false) ProductCode product
     ) {
         List<PackageResponse> packages = packageService.getAll(product).stream()
-                .map(PackageResponse::new)
+                .map(this::toResponse)
                 .toList();
         return ResponseEntity.ok(SuccessResponse.of("Packages retrieved successfully", packages));
     }
@@ -57,38 +58,44 @@ public class SystemPackageController {
             }
     )
     public ResponseEntity<SuccessResponse<PackageResponse>> getPackage(@PathVariable UUID packageId) {
-        return ResponseEntity.ok(SuccessResponse.of("Package retrieved",new PackageResponse(packageService.get(packageId))));
+        return ResponseEntity.ok(SuccessResponse.of("Package retrieved",toResponse(packageService.get(packageId))));
     }
 
-    @PostMapping
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("@permissionAuthorizationService.hasPermission(authentication, 'PACKAGE_CREATE')")
     @Operation(
             summary = "Create a package.",
+            description = "multipart/form-data. images is optional; send the field once per file.",
             responses = {
                     @ApiResponse(responseCode = "201", description = "Package created."),
                     @ApiResponse(responseCode = "400", description = "Invalid input.")
             }
     )
     public ResponseEntity<SuccessResponse<PackageResponse>> createPackage(
-            @Valid @RequestBody CreatePackageRequest request
+            @Valid @ModelAttribute CreatePackageRequest request
     ) {
-        SubscriptionPlan created = packageService.create(request.toEntity());
+        SubscriptionPlan created = packageService.create(request.toEntity(), request.getImages());
         return ResponseEntity.status(HttpStatus.CREATED).body(
-                SuccessResponse.of("Package created successfully", new PackageResponse(created))
+                SuccessResponse.of("Package created successfully", toResponse(created))
         );
     }
 
-    @PatchMapping(PACKAGE_ID)
+    @PatchMapping(value = PACKAGE_ID, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("@permissionAuthorizationService.hasPermission(authentication, 'PACKAGE_UPDATE')")
     @Operation(
             summary = "Update a package.",
+            description = "multipart/form-data. images are appended; removeImages takes keys from images[].key.",
             responses = {
                     @ApiResponse(responseCode = "200", description = "Package updated."),
                     @ApiResponse(responseCode = "404", description = "Package not found.")
             }
     )
     public ResponseEntity<SuccessResponse<PackageResponse>> update(@PathVariable UUID packageId,
-        @Valid @RequestBody UpdatePackageRequest request) {
-        return ResponseEntity.ok(SuccessResponse.of("Package updated",new PackageResponse(packageService.update(packageId,request))));
+        @Valid @ModelAttribute UpdatePackageRequest request) {
+        return ResponseEntity.ok(SuccessResponse.of("Package updated",toResponse(packageService.update(packageId,request))));
+    }
+
+    private PackageResponse toResponse(SubscriptionPlan plan) {
+        return new PackageResponse(plan, packageService::imageUrl);
     }
 }

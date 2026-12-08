@@ -3,6 +3,7 @@ package com.tecgensoft.http.dtos.requests;
 import com.tecgensoft.service.entities.SubscriptionPlan;
 import com.tecgensoft.service.enums.ProductCode;
 import com.tecgensoft.service.enums.BillingPeriod;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
@@ -13,8 +14,10 @@ import jakarta.validation.constraints.Size;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -56,6 +59,11 @@ public class CreatePackageRequest {
     @Schema(example = "1500.00")
     private BigDecimal price;
 
+    @ArraySchema(
+            arraySchema = @Schema(description = "Optional package images (jpg, jpeg, png, webp). Max 10 per package."),
+            schema = @Schema(type = "string", format = "binary"))
+    private List<MultipartFile> images;
+
     public SubscriptionPlan toEntity() {
         return SubscriptionPlan.builder()
                 .code(code.trim().toUpperCase(Locale.ROOT))
@@ -67,6 +75,7 @@ public class CreatePackageRequest {
                 .price(price)
                 .features(Set.of())
                 .limits(Map.of())
+                .images(List.of())
                 .active(true)
                 .availableForSale(true)
                 .build();

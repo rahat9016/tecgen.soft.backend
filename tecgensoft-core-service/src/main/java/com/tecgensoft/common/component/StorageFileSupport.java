@@ -21,11 +21,13 @@ public class StorageFileSupport {
     public static final String ORGANIZATION_LOGOS = "organizations/logos";
     public static final String COMPANY_LOGOS = "company/logos";
     public static final String PRODUCT_IMAGES = "products/images";
+    public static final String PACKAGE_IMAGES = "packages/images";
 
     private static final Set<String> PUBLIC_DIRECTORIES = Set.of(
             ORGANIZATION_LOGOS,
             COMPANY_LOGOS,
-            PRODUCT_IMAGES
+            PRODUCT_IMAGES,
+            PACKAGE_IMAGES
     );
 
     private static final Set<String> IMAGE_EXTENSIONS = Set.of(

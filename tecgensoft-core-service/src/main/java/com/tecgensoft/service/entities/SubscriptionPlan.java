@@ -8,6 +8,7 @@ import lombok.With;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -26,6 +27,7 @@ public record SubscriptionPlan(
         BigDecimal price,
         Set<String> features,
         Map<String, Integer> limits,
+        List<String> images,
         boolean active,
         boolean availableForSale,
         Instant createdAt,
