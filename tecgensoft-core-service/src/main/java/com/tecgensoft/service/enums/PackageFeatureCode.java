@@ -1,6 +1,7 @@
 package com.tecgensoft.service.enums;
 
 import java.util.Arrays;
+import java.util.List;
 
 public enum PackageFeatureCode {
     COURT_MANAGEMENT(ProductCode.TURF),
@@ -31,8 +32,11 @@ public enum PackageFeatureCode {
         this.product = product;
     }
 
-    public static boolean supports(ProductCode product, String code) {
-        return product != null && code != null && Arrays.stream(values())
-                .anyMatch(feature -> feature.product == product && feature.name().equals(code));
+    public static List<String> codesFor(ProductCode product) {
+        return Arrays.stream(values())
+                .filter(feature -> feature.product == product)
+                .map(Enum::name)
+                .toList();
     }
+
 }

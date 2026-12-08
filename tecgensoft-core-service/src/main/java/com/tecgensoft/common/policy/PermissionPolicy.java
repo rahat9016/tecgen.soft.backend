@@ -151,11 +151,52 @@ public final class PermissionPolicy {
             );
 
     // ========================================
+    // HOTEL PRODUCT PERMISSIONS
+    // Granted only when a HOTEL subscription is assigned.
+    // ========================================
+
+    private static final Set<PermissionCode> HOTEL =
+            EnumSet.of(
+                    // ROOMS
+                    PermissionCode.HOTEL_ROOM_VIEW,
+                    PermissionCode.HOTEL_ROOM_CREATE,
+                    PermissionCode.HOTEL_ROOM_UPDATE,
+                    PermissionCode.HOTEL_ROOM_DELETE,
+                    PermissionCode.HOTEL_ROOM_MANAGE,
+
+                    // RESERVATIONS
+                    PermissionCode.HOTEL_RESERVATION_VIEW,
+                    PermissionCode.HOTEL_RESERVATION_CREATE,
+                    PermissionCode.HOTEL_RESERVATION_UPDATE,
+                    PermissionCode.HOTEL_RESERVATION_CANCEL,
+                    PermissionCode.HOTEL_RESERVATION_CONFIRM,
+                    PermissionCode.HOTEL_RESERVATION_MANAGE,
+
+                    // GUESTS
+                    PermissionCode.HOTEL_GUEST_VIEW,
+                    PermissionCode.HOTEL_GUEST_MANAGE,
+                    PermissionCode.HOTEL_CHECK_IN_OUT,
+
+                    // PAYMENTS
+                    PermissionCode.HOTEL_PAYMENT_VIEW,
+                    PermissionCode.HOTEL_PAYMENT_CREATE,
+                    PermissionCode.HOTEL_PAYMENT_UPDATE,
+                    PermissionCode.HOTEL_PAYMENT_REFUND,
+                    PermissionCode.HOTEL_PAYMENT_MANAGE,
+
+                    // REPORTS AND SETTINGS
+                    PermissionCode.HOTEL_REPORT_VIEW,
+                    PermissionCode.HOTEL_SETTINGS_VIEW,
+                    PermissionCode.HOTEL_SETTINGS_UPDATE,
+                    PermissionCode.HOTEL_PRICE_MANAGE
+            );
+
+    // ========================================
     // PRODUCT -> PERMISSION GROUP MAPPING
     // ========================================
 
     private static final Map<ProductCode, Set<PermissionCode>> PRODUCT_PERMISSIONS =
-            Map.of(ProductCode.TURF, TURF);
+            Map.of(ProductCode.TURF, TURF, ProductCode.HOTEL, HOTEL);
 
     // ========================================
     // ALL ORGANIZATION-SCOPED PERMISSIONS

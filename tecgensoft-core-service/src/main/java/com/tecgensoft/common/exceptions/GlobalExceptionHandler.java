@@ -7,8 +7,13 @@ package com.tecgensoft.common.exceptions;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
+import java.util.stream.Collectors;
+
+import tools.jackson.databind.exc.InvalidFormatException;
+import tools.jackson.databind.exc.MismatchedInputException;
 
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -234,6 +239,33 @@ public class GlobalExceptionHandler {
             HttpMessageNotReadableException ex, HttpServletRequest request) {
 
         log.warn("Malformed JSON request on {} '{}'", request.getMethod(), request.getRequestURI());
+
+        // VALID JSON, BUT A FIELD HAS THE WRONG TYPE OR AN UNKNOWN ENUM VALUE
+        if (ex.getMostSpecificCause() instanceof MismatchedInputException mismatch) {
+            String field = mismatch.getPath().stream()
+                    .map(ref -> ref.getPropertyName() != null ? ref.getPropertyName() : "[" + ref.getIndex() + "]")
+                    .collect(Collectors.joining(".")).replace(".[", "[");
+            Class<?> targetType = mismatch.getTargetType();
+
+            String message;
+            if (mismatch instanceof InvalidFormatException invalid && targetType != null && targetType.isEnum()) {
+                String allowed = Arrays.stream(targetType.getEnumConstants())
+                        .map(Object::toString)
+                        .collect(Collectors.joining(", "));
+                message = String.format("Invalid value '%s' for field '%s'. Allowed values: %s",
+                        invalid.getValue(), field, allowed);
+            } else {
+                String expected = targetType != null ? targetType.getSimpleName() : "a different type";
+                message = String.format("Field '%s' must be of type '%s'", field, expected);
+            }
+
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ErrorResponse.withFieldErrors(
+                    HttpStatus.BAD_REQUEST.value(),
+                    "INVALID_FIELD_VALUE",
+                    message,
+                    List.of(new FieldErrorDto(field, "INVALID_VALUE", message))
+            ));
+        }
 
         ErrorResponse response = ErrorResponse.of(
                 HttpStatus.BAD_REQUEST.value(),

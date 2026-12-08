@@ -3,11 +3,10 @@ package com.tecgensoft.http.dtos.requests;
 import com.tecgensoft.service.entities.SubscriptionPlan;
 import com.tecgensoft.service.enums.ProductCode;
 import com.tecgensoft.service.enums.BillingPeriod;
+import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -19,7 +18,6 @@ import java.math.BigDecimal;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Setter
 @Getter
@@ -28,34 +26,35 @@ public class CreatePackageRequest {
 
     @NotBlank
     @Pattern(regexp = "[A-Za-z0-9_-]{2,60}")
+    @Schema(description = "Package code. Stored uppercase.", example = "TURF_STARTER")
     private String code;
 
     @NotBlank
     @Size(max = 120)
+    @Schema(example = "Turf Starter")
     private String displayName;
 
     @NotNull
+    @Schema(example = "TURF")
     private ProductCode product;
 
+    @Schema(description = "Defaults to MONTHLY.", example = "MONTHLY")
     private BillingPeriod billingPeriod;
 
     @Size(max = 2000)
+    @Schema(example = "Single court, online booking")
     private String description;
 
     @NotBlank
     @Pattern(regexp = "[A-Z]{3}")
+    @Schema(description = "ISO 4217 code.", example = "BDT")
     private String currency;
 
     @NotNull
     @DecimalMin("0.00")
     @Digits(integer = 10, fraction = 2)
+    @Schema(example = "1500.00")
     private BigDecimal price;
-
-    @NotEmpty
-    private Set<@NotBlank String> features;
-
-    @NotNull
-    private Map<@NotBlank String, @NotNull @Min(-1) Integer> limits;
 
     public SubscriptionPlan toEntity() {
         return SubscriptionPlan.builder()
@@ -66,13 +65,8 @@ public class CreatePackageRequest {
                 .description(description == null ? null : description.trim())
                 .currency(currency.trim().toUpperCase(Locale.ROOT))
                 .price(price)
-                .features(features.stream()
-                        .map(value -> value.trim().toUpperCase(Locale.ROOT))
-                        .collect(Collectors.toUnmodifiableSet()))
-                .limits(limits.entrySet().stream()
-                        .collect(Collectors.toUnmodifiableMap(
-                                entry -> entry.getKey().trim().toUpperCase(Locale.ROOT),
-                                Map.Entry::getValue)))
+                .features(Set.of())
+                .limits(Map.of())
                 .active(true)
                 .availableForSale(true)
                 .build();

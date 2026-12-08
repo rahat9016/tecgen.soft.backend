@@ -13,6 +13,7 @@ import com.tecgensoft.jpa.daos.SubscriptionPaymentDao;
 import com.tecgensoft.mapper.SubscriptionMapper;
 import com.tecgensoft.service.entities.Subscription;
 import com.tecgensoft.service.entities.SubscriptionSetup;
+import com.tecgensoft.service.enums.PackageFeatureCode;
 import com.tecgensoft.service.enums.ProductCode;
 import com.tecgensoft.service.enums.SubscriptionStatus;
 import com.tecgensoft.service.exceptions.PackageNotFoundException;
@@ -419,10 +420,14 @@ public class SubscriptionService {
         }
     }
 
+    /**
+     * Features come from the product (every PackageFeatureCode of that product), not from the package.
+     * Limits still come from the package row; a missing limit means unlimited.
+     */
     private FeatureData featureData(PackageDao packageDao) {
         var features=new java.util.LinkedHashMap<String,Object>();
+        PackageFeatureCode.codesFor(packageDao.getProduct()).forEach(code -> features.put(code, true));
         var limits=new java.util.LinkedHashMap<String,Integer>(packageDao.getLimits());
-        packageDao.getFeatures().forEach(code->features.put(code,true));
         return new FeatureData(java.util.Map.copyOf(features),java.util.Map.copyOf(limits));
     }
     private record FeatureData(java.util.Map<String,Object> features,java.util.Map<String,Integer> limits) {}

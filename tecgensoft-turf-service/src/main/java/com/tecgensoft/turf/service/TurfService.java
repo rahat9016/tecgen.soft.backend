@@ -112,7 +112,7 @@ public class TurfService {
     var e = core.entitlements(c.organizationId());
     if (!Boolean.TRUE.equals(e.features().get("COURT_MANAGEMENT")))
       throw new ResponseStatusException(HttpStatus.FORBIDDEN, "COURT_MANAGEMENT feature disabled");
-    int limit = e.limits().getOrDefault("MAX_COURTS", 0);
+    int limit = e.limits().getOrDefault("MAX_COURTS", -1); // missing = unlimited
     long n =
         em.createQuery(
                 "select count(c) from CourtDao c where c.organizationId=:org and c.active=true",
