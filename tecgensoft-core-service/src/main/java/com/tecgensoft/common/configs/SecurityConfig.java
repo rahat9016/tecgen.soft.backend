@@ -62,6 +62,7 @@ public class SecurityConfig {
                         .requestMatchers(POST, API_BASE + AUTH + "/signup").permitAll()
                         .requestMatchers(POST, API_BASE + AUTH + "/refresh-token").permitAll()
                         .requestMatchers(POST, API_BASE + AUTH + "/change-password").authenticated()
+                        .requestMatchers(POST, API_BASE + AUTH + "/logout").authenticated()
 
                         // =========== PUBLIC — tenant site information ===========
                         .requestMatchers(GET, API_BASE + PUBLIC + TENANT).permitAll()

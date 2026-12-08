@@ -1,9 +1,11 @@
 package com.tecgensoft.http.controllers;
 
 
+import com.tecgensoft.common.service.TokenRevocationService;
 import com.tecgensoft.common.utils.JwtUtil;
 import com.tecgensoft.http.dtos.requests.ChangePasswordRequest;
 import com.tecgensoft.http.dtos.requests.LoginRequest;
+import com.tecgensoft.http.dtos.requests.LogoutRequest;
 import com.tecgensoft.http.dtos.requests.RefreshTokenRequest;
 import com.tecgensoft.http.dtos.requests.SignupRequest;
 import com.tecgensoft.http.dtos.responses.RefreshTokenResponse;
@@ -16,6 +18,7 @@ import com.tecgensoft.service.entities.User;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -41,6 +44,7 @@ public class AuthController {
     private final AuthService authService;
     private final JwtUtil jwtUtil;
     private final UserService userService;
+    private final TokenRevocationService tokenRevocationService;
 
     @PostMapping(SIGNUP)
     @Operation(summary = "Sign up a new user.x",
@@ -94,6 +98,10 @@ public class AuthController {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired refresh token");
         }
 
+        if (tokenRevocationService.isRevoked(refreshToken)) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid or expired refresh token");
+        }
+
         UUID userId;
         try {
             userId = jwtUtil.extractUserId(refreshToken);
@@ -123,5 +131,39 @@ public class AuthController {
         UUID userId = UUID.fromString(authentication.getName());
         authService.changePassword(userId, request);
         return ResponseEntity.ok(SuccessResponse.<Void>of("Password changed successfully", null));
+    }
+
+    @PostMapping(LOGOUT)
+    @PreAuthorize("isAuthenticated()")
+    @Operation(summary = "Logout user.",
+            description = "Revokes the current access token. Pass refreshToken in the body to revoke it too.",
+            responses = {@ApiResponse(responseCode = "200",
+                    description = "Logged out."),
+                    @ApiResponse(responseCode = "401",
+                            description = "Unauthenticated.")})
+    public ResponseEntity<SuccessResponse<Void>> logout(
+            HttpServletRequest request,
+            Authentication authentication,
+            @RequestBody(required = false) LogoutRequest logoutRequest
+    ) {
+        // FILTER ALREADY VALIDATED THIS BEARER TOKEN
+        String accessToken = request.getHeader("Authorization").substring(7);
+        tokenRevocationService.revoke(accessToken, jwtUtil.getRemainingMillis(accessToken));
+
+        String refreshToken = logoutRequest == null ? null : logoutRequest.getRefreshToken();
+        if (refreshToken != null && !refreshToken.isBlank() && isOwnRefreshToken(refreshToken, authentication)) {
+            tokenRevocationService.revoke(refreshToken, jwtUtil.getRemainingMillis(refreshToken));
+        }
+
+        return ResponseEntity.ok(SuccessResponse.<Void>of("Logged out successfully", null));
+    }
+
+    private boolean isOwnRefreshToken(String refreshToken, Authentication authentication) {
+        try {
+            return jwtUtil.validateUserRefreshToken(refreshToken)
+                    && jwtUtil.extractUserId(refreshToken).toString().equals(authentication.getName());
+        } catch (Exception e) {
+            return false;
+        }
     }
 }
