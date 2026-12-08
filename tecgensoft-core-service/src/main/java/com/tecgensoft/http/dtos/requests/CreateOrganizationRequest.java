@@ -4,7 +4,6 @@ import com.tecgensoft.service.entities.Organization;
 import com.tecgensoft.service.entities.SubscriptionSetup;
 import io.swagger.v3.oas.annotations.media.Schema;
 import jakarta.validation.constraints.Email;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -13,7 +12,6 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.springframework.web.multipart.MultipartFile;
 
-import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
 
@@ -89,14 +87,6 @@ public class CreateOrganizationRequest {
     @Schema(description = "Subscription end", example = "2027-01-23T00:00:00Z")
     private Instant endsAt;
 
-    @NotNull(message = "Grace days is required")
-    @Min(value = 0, message = "Grace days cannot be negative")
-    @Schema(description = "Payment grace days after due (per organization)", example = "7")
-    private Integer graceDays;
-
-    @Schema(description = "Amount paid now for non-trial. Null or 0 becomes DUE", example = "0")
-    private BigDecimal amountPaid;
-
     public Organization toEntity() {
         return Organization.builder()
                 .name(name.trim())
@@ -113,8 +103,6 @@ public class CreateOrganizationRequest {
                 .isFreeTrial(isFreeTrial)
                 .startsAt(startsAt)
                 .endsAt(endsAt)
-                .amountPaid(amountPaid)
-                .graceDays(graceDays)
                 .build();
     }
 }

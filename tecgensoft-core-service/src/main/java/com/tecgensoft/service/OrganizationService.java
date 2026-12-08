@@ -11,6 +11,7 @@ import com.tecgensoft.service.exceptions.OrganizationNameAlreadyExistsException;
 import com.tecgensoft.service.exceptions.OrganizationNotFoundException;
 import com.tecgensoft.service.entities.OrganizationAdminCredentials;
 import com.tecgensoft.service.entities.CreatedOrganization;
+import com.tecgensoft.service.entities.SubscriptionChange;
 import com.tecgensoft.http.validations.ValidationUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -97,7 +98,8 @@ public class OrganizationService {
     public Organization updateOrganization(
             UUID organizationId,
             Organization requestedOrganization,
-            MultipartFile newLogo
+            MultipartFile newLogo,
+            SubscriptionChange subscriptionChange
     ) {
         // 1. FIND EXISTING ORGANIZATION
         OrganizationDao organizationDao = organizationRepository.findById(organizationId)
@@ -165,7 +167,12 @@ public class OrganizationService {
         // 7. SAVE DATABASE CHANGES
         OrganizationDao savedOrganization = organizationRepository.saveAndFlush(organizationDao);
 
-        // 8. RETURN DOMAIN
+        // 8. OPTIONAL SUBSCRIPTION CHANGE: PACKAGE, TRIAL OR PERIOD (caller authorization checked by the controller)
+        if (subscriptionChange != null && !subscriptionChange.isEmpty()) {
+            subscriptionService.changeSubscription(organizationId, subscriptionChange);
+        }
+
+        // 9. RETURN DOMAIN
         return OrganizationMapper.toEntity(savedOrganization);
     }
 

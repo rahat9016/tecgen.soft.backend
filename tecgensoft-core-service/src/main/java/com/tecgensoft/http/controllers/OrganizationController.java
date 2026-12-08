@@ -13,10 +13,14 @@ import com.tecgensoft.service.OrganizationDomainService;
 import com.tecgensoft.service.SubscriptionService;
 import com.tecgensoft.service.entities.Organization;
 import com.tecgensoft.service.entities.Subscription;
+import com.tecgensoft.service.entities.SubscriptionChange;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import com.tecgensoft.service.PermissionAuthorizationService;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.Authentication;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -37,6 +41,7 @@ public class OrganizationController {
     private final OrganizationService organizationService;
     private final OrganizationDomainService organizationDomainService;
     private final SubscriptionService subscriptionService;
+    private final PermissionAuthorizationService permissionAuthorizationService;
 
     @PreAuthorize("@permissionAuthorizationService.hasPermission(authentication, 'ORGANIZATION_CREATE')")
     @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -110,16 +115,25 @@ public class OrganizationController {
         );
     }
 
-    @PatchMapping(ID)
+    @PatchMapping(value = ID, consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @PreAuthorize("@permissionAuthorizationService.hasOrganizationPermission(authentication, #organizationId, 'ORGANIZATION_UPDATE')")
     public ResponseEntity<SuccessResponse<OrganizationResponse>> updateOrganization(
+            Authentication authentication,
             @PathVariable("id") UUID organizationId,
             @Valid @ModelAttribute UpdateOrganizationRequest request
     ) {
+        // Organization admins hold ORGANIZATION_UPDATE too; only a platform admin may change the subscription.
+        SubscriptionChange subscriptionChange = request.toSubscriptionChange();
+        if (!subscriptionChange.isEmpty()
+                && !permissionAuthorizationService.hasPermission(authentication, "SUBSCRIPTION_ASSIGN")) {
+            throw new AccessDeniedException("Only a platform administrator can change the organization's subscription");
+        }
+
         Organization organization = organizationService.updateOrganization(
                 organizationId,
                 request.toEntity(),
-                request.logo()
+                request.logo(),
+                subscriptionChange
         );
         return ResponseEntity.ok(
                 SuccessResponse.of("Organization updated successfully", new OrganizationResponse(organization))

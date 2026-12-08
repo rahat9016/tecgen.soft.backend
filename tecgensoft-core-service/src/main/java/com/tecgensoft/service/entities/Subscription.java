@@ -31,6 +31,5 @@ public record Subscription(
         Instant trialEndDate,
         Instant activatedAt,
         Instant cancelledAt,
-        Instant updatedAt,
-        int graceDays
+        Instant updatedAt
 ) { }

@@ -165,7 +165,9 @@ Access tokens last 15 minutes; refresh tokens last 7 days in the checked-in core
 
 Packages are managed through the Core API, not hardcoded Basic/Pro tiers. No fixed commercial tier prices are defined in this repository. Supported products are `TURF` and `HOTEL`.
 
-A package contains `code`, `displayName`, `product`, `description`, three-letter uppercase `currency`, nonnegative `price`, `features`, `limits`, `active`, and `availableForSale`. Creating another package with the same code creates the next version. Existing subscriptions retain their package-version reference; assigning a new package is an explicit subscription operation. Each organization may have one active subscription per product, so Turf and Hotel can be subscribed independently.
+A package contains `code`, `displayName`, `product`, `billingPeriod`, `description`, three-letter uppercase `currency`, nonnegative `price`, optional `images` (up to 10; jpg, jpeg, png, webp), `active`, and `availableForSale`. Create and update are `multipart/form-data`. Creating another package with the same code creates the next version. Packages carry no feature list: the product decides features and permissions.
+
+Every active subscription unlocks all features of its product (`PackageFeatureCode`):
 
 | Feature | Enables |
 | --- | --- |
@@ -179,18 +181,18 @@ A package contains `code`, `displayName`, `product`, `description`, three-letter
 | `BASIC_REPORTS` | Organization reports |
 | `HOTEL_MANAGEMENT`, `ROOM_MANAGEMENT`, `ROOM_AVAILABILITY`, `RESERVATION_MANAGEMENT`, `GUEST_MANAGEMENT`, `CHECK_IN_CHECK_OUT`, `HOTEL_PAYMENT_MANAGEMENT`, `HOTEL_SETTINGS` | Hotel configuration, rooms, reservations, guests, and hotel payments |
 
-Supported product-specific limit keys are `MAX_COURTS` for Turf and `MAX_ROOMS` for Hotel, with nonnegative integer values. Turf data and permissions are scoped directly to an organization.
+Packages no longer accept limits; a missing limit means unlimited. Turf data and permissions are scoped directly to an organization.
 
-Subscriptions accept `ACTIVE`, `SUSPENDED`, or `CANCELLED`, a `MONTHLY` or `YEARLY` billing period, `startsAt`, `endsAt`, `packageId`, and `agreedPrice`. Dates use ISO-8601 instants. Entitlements account for organization activity, subscription status, and the subscription time window; responses can indicate `NOT_STARTED`, `EXPIRED`, or `INACTIVE`. Replacing an active subscription marks the previous active record `REPLACED` internally.
+There is no subscription management API and no billing. A subscription is the internal link between an organization and its package: it is created with the organization (`packageId`, `isFreeTrial`, `startsAt`, `endsAt` on organization create) and changed by a platform administrator through `PATCH /organizations/{id}` (requires `SUBSCRIPTION_ASSIGN`): `packageId` (same product only), `isFreeTrial`, and `startsAt` + `endsAt` (sent together). Omitted fields keep their current value; a new `packageId` without dates starts a fresh billing period now. Each change inserts a new record and closes the previous one as `EXPIRED` (its period had ended) or `REPLACED`. Access needs an active organization and `startsAt <= now < endsAt`; after `endsAt` the subscription reports `EXPIRED` and product APIs answer 403 until it is renewed with new dates. Setting the organization's `isActive` to `false` also cuts access.
 
-Feature entitlement and user permission are separate requirements. Buying a feature does not automatically grant every user permission to administer it. Platform super administrators manage packages and subscriptions; organization role assignments control tenant operations.
+Permissions: every organization's `ORGANIZATION_ADMIN` role gets the `BASIC` group at creation, and the product's group (`TURF` or `HOTEL` in `PermissionPolicy`) is merged in when a subscription for that product is created. Other organization roles get permissions from their role assignments.
 
 ## Tenant onboarding
 
 1. Start core with bootstrap enabled and log in as the platform super administrator.
 2. Register the intended organization administrator using signup; obtain the user's ID (for example, by logging in as that user and calling `/api/v1/users/me`).
-3. As super administrator, create an organization with `name` and `adminUserId`.
-4. Create a `TURF` package with the required features and limits, then assign a dated active subscription to the organization.
+3. As super administrator, create a `TURF` package.
+4. Create the organization (multipart) with its admin credentials, domain, and `packageId`; set `isFreeTrial` for a trial.
 5. Add a tenant domain. Publish the returned `challenge` as a DNS TXT record at `_tecgen-verification.<hostname>`, then call its verification endpoint.
 6. Configure organization roles and permissions as needed.
 7. As an authorized organization user, call the Turf administrative APIs. Create venue settings and courts, then publish website content.
@@ -223,7 +225,7 @@ Paths below are relative to `/api/v1`. Protected calls use `Authorization: Beare
 | POST | `/system/users/{userId}/roles` | Assign user platform role |
 | DELETE | `/system/users/{userId}/roles/{roleId}` | Remove role assignment |
 | POST, GET | `/organizations` | Create/list organizations |
-| GET, PATCH | `/organizations/{id}` | Read/update an organization |
+| GET, PATCH | `/organizations/{id}` | Read/update an organization (multipart); `packageId`, `isFreeTrial`, `startsAt`/`endsAt` change or renew the subscription (platform admin only) |
 | POST, GET | `/organizations/{organizationId}/roles` | Create/list organization roles |
 | POST | `/organizations/{organizationId}/roles/{roleId}/permissions` | Add permissions to an organization role |
 
@@ -231,7 +233,7 @@ Legacy list APIs generally use one-based `page` and `limit` (defaults `1` and `2
 
 ### Core package and subscription management
 
-Catalog, package, subscription, and subscription payment routes require their corresponding Core platform permission. Request validation errors use the standard Core error envelope. Internal service endpoints require `X-Service-Key`; they are not public product APIs.
+Catalog and package routes require their corresponding Core platform permission. Request validation errors use the standard Core error envelope. Internal service endpoints require `X-Service-Key`; they are not public product APIs.
 
 | Method | Path | Purpose |
 | --- | --- | --- |
@@ -246,17 +248,10 @@ Catalog, package, subscription, and subscription payment routes require their co
 | PATCH | `/api/v1/system/packages/{packageId}/availability` | Change active/sale flags (`PACKAGE_UPDATE`) |
 | PATCH | `/api/v1/system/packages/{packageId}/activation` | Activate/deactivate package (`PACKAGE_ACTIVATE`, `PACKAGE_DEACTIVATE`) |
 | GET, PATCH, DELETE | `/api/v1/system/packages/{packageId}/features/{featureId}` | Read/set/remove typed package feature mapping (`PACKAGE_VIEW`, `PACKAGE_UPDATE`) |
-| GET, POST | `/api/v1/system/organizations/{organizationId}/subscriptions` | Read history/create subscription (`SUBSCRIPTION_VIEW`, `SUBSCRIPTION_CREATE`) |
-| GET | `/api/v1/system/organizations/{organizationId}/subscriptions/{subscriptionId}` | Read subscription details (`SUBSCRIPTION_VIEW`) |
-| PATCH | `/api/v1/system/organizations/{organizationId}/subscriptions/{subscriptionId}/status` | Activate/suspend/cancel (`SUBSCRIPTION_ACTIVATE`, `SUBSCRIPTION_SUSPEND`, `SUBSCRIPTION_CANCEL`) |
-| POST | `/api/v1/system/organizations/{organizationId}/subscriptions/{subscriptionId}/renewal` | Renew subscription (`SUBSCRIPTION_RENEW`) |
-| POST | `/api/v1/system/organizations/{organizationId}/subscriptions/{subscriptionId}/trial-extension` | Extend trial (`SUBSCRIPTION_EXTEND_TRIAL`) |
-| GET, POST | `/api/v1/system/organizations/{organizationId}/subscriptions/{subscriptionId}/payments` | Payment history/create (`SUBSCRIPTION_PAYMENT_VIEW`, `SUBSCRIPTION_PAYMENT_CREATE`) |
-| PATCH | `/api/v1/system/organizations/{organizationId}/subscriptions/{subscriptionId}/payments/{paymentId}/refund` | Refund (`SUBSCRIPTION_PAYMENT_REFUND`) |
 | GET, POST | `/api/v1/system/organizations/{organizationId}/domains` | List/register tenant domains; new domains are unverified (`ORGANIZATION_READ`, `ORGANIZATION_UPDATE`) |
 | PATCH | `/api/v1/system/organizations/{organizationId}/domains/{domainId}/verification` | Verify/unverify a registered domain (`ORGANIZATION_UPDATE`) |
 
-New organizations assigned `TURF_BASIC` receive the configurable first TURF trial (`TURF_BASIC_TRIAL_DAYS`, default 30). Trials carry no payment record; expiry is scheduled and entitlement lookups deny access after expiry. Package trial and feature configuration use the same `TURF_BASIC` package.
+A free trial is chosen at organization creation (`isFreeTrial=true`, price 0). Access stops when the trial's `endsAt` passes. To extend the trial or convert it to paid, a platform administrator sends new `startsAt`/`endsAt` (and `isFreeTrial=false` for paid) on `PATCH /organizations/{id}`.
 
 ### Internal core APIs
 

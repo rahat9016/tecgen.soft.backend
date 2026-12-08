@@ -39,7 +39,6 @@ public class SubscriptionResponse {
     private Instant activatedAt;
     private Instant cancelledAt;
     private Instant updatedAt;
-    private int graceDays;
 
     public SubscriptionResponse(Subscription value) {
         this.id = value.id();
@@ -60,6 +59,5 @@ public class SubscriptionResponse {
         this.activatedAt = value.activatedAt();
         this.cancelledAt = value.cancelledAt();
         this.updatedAt = value.updatedAt();
-        this.graceDays = value.graceDays();
     }
 }
