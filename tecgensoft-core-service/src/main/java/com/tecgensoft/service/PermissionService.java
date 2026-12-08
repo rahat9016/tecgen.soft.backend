@@ -24,7 +24,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
-import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -132,8 +131,10 @@ public class PermissionService {
                         RoleScope.ORGANIZATION
                 );
 
+        // NO ACTIVE ROLE (new signup, deactivated organization or role): the user still gets their own,
+        // empty permission set so the client can show a "no access" screen instead of an error.
         if (organizations.isEmpty()) {
-            throw new AccessDeniedException("No active role assignment found");
+            return MyPermissionsResponse.none(userId);
         }
 
         List<OrganizationPermissionResponse> organizationPermissions = organizations.stream()

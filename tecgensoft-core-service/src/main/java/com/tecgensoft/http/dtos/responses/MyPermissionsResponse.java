@@ -51,6 +51,20 @@ public record MyPermissionsResponse(
         );
     }
 
+    /** Authenticated user without any active role: empty roles and permissions, no scope. */
+    public static MyPermissionsResponse none(UUID userId) {
+        return new MyPermissionsResponse(
+                userId,
+                null,
+                null,
+                null,
+                null,
+                List.of(),
+                List.of(),
+                null
+        );
+    }
+
     public static MyPermissionsResponse multipleOrganizations(
             UUID userId,
             List<OrganizationPermissionResponse> organizations

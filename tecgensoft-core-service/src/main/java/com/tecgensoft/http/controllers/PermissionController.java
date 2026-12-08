@@ -163,13 +163,14 @@ public class PermissionController {
 
 
     @GetMapping("/me")
+    @PreAuthorize("isAuthenticated()")
     @Operation(
             summary = "Get my effective permissions",
             description = """
-                    Retrieves the authenticated user's permissions
-                    based on database role assignments.
+                    Returns the calling user's own roles and permissions; no permission is required.
                     Platform roles take priority over Organization roles.
                     No scope or organization ID is required.
+                    A user without an active role gets empty roles and permissions and no scope.
                     """,
             responses = {
                     @ApiResponse(
@@ -179,10 +180,6 @@ public class PermissionController {
                     @ApiResponse(
                             responseCode = "401",
                             description = "Authentication required"
-                    ),
-                    @ApiResponse(
-                            responseCode = "403",
-                            description = "No active role assignment"
                     )
             }
     )
