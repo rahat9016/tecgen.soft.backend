@@ -1,11 +1,23 @@
+# Local development stack. Values are written here directly; there is no env file.
+# These are local-only values. Production uses compose.prod.yml.
 name: tecgensoft
+
+x-settings:
+  core_db_password: &core_db_password local_core_db_password
+  turf_db_password: &turf_db_password local_turf_db_password
+  minio_user: &minio_user tecgensoft-local
+  minio_password: &minio_password local_minio_password
+  jwt_secret: &jwt_secret 320760df18d1b17a92939e4cb9623a3f9356f966077ff1b1df4b364e6a1ad55e
+  internal_service_key: &internal_service_key local_internal_service_key_32_characters
+  cors_origins: &cors_origins http://localhost:3000,http://localhost:8080
+
 services:
   core-db:
     image: postgres:16-alpine
     environment:
       POSTGRES_DB: tecgensoft_core
       POSTGRES_USER: tecgensoft
-      POSTGRES_PASSWORD: ${CORE_DB_PASSWORD:?Set CORE_DB_PASSWORD}
+      POSTGRES_PASSWORD: *core_db_password
     ports: ["127.0.0.1:5433:5432"]
     volumes: ["core_data:/var/lib/postgresql/data"]
     healthcheck:
@@ -18,7 +30,7 @@ services:
     environment:
       POSTGRES_DB: tecgensoft_turf
       POSTGRES_USER: tecgensoft
-      POSTGRES_PASSWORD: ${TURF_DB_PASSWORD:?Set TURF_DB_PASSWORD}
+      POSTGRES_PASSWORD: *turf_db_password
     ports: ["127.0.0.1:5434:5432"]
     volumes: ["turf_data:/var/lib/postgresql/data"]
     healthcheck:
@@ -30,8 +42,8 @@ services:
     image: minio/minio:RELEASE.2025-04-22T22-12-26Z
     command: server /data --console-address ':9001'
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD}
+      MINIO_ROOT_USER: *minio_user
+      MINIO_ROOT_PASSWORD: *minio_password
     ports: ["127.0.0.1:9000:9000", "127.0.0.1:9001:9001"]
     volumes: ["minio_data:/data"]
     healthcheck:
@@ -43,26 +55,24 @@ services:
     build: ./tecgensoft-core-service
     ports: ["8080:8080"]
     environment:
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8080}
+      CORS_ALLOWED_ORIGINS: *cors_origins
       SPRING_PROFILES_ACTIVE: local
-      FLYWAY_ENABLED: ${FLYWAY_ENABLED:-true}
+      FLYWAY_ENABLED: "true"
       # The local profile hardcodes its datasource, so override the Spring properties directly.
       SPRING_DATASOURCE_URL: jdbc:postgresql://core-db:5432/tecgensoft_core
       SPRING_DATASOURCE_USERNAME: tecgensoft
-      SPRING_DATASOURCE_PASSWORD: ${CORE_DB_PASSWORD}
-      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY:?Set INTERNAL_SERVICE_KEY}
-      ORGANIZATION_ADMIN_EMAIL_DOMAIN: ${ORGANIZATION_ADMIN_EMAIL_DOMAIN:-legacy.local}
-      ORGANIZATION_ADMIN_COMMON_PASSWORD: ${ORGANIZATION_ADMIN_COMMON_PASSWORD:?Set ORGANIZATION_ADMIN_COMMON_PASSWORD}
+      SPRING_DATASOURCE_PASSWORD: *core_db_password
+      JWT_SECRET: *jwt_secret
+      INTERNAL_SERVICE_KEY: *internal_service_key
       MINIO_URL: http://minio:9000
-      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
-      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_ACCESS_KEY: *minio_user
+      MINIO_SECRET_KEY: *minio_password
       MINIO_BUCKET_NAME: tecgensoft
-      SUPER_ADMIN_BOOTSTRAP_ENABLED: ${SUPER_ADMIN_BOOTSTRAP_ENABLED:-false}
-      SUPER_ADMIN_FIRST_NAME: ${SUPER_ADMIN_FIRST_NAME:-Local}
-      SUPER_ADMIN_LAST_NAME: ${SUPER_ADMIN_LAST_NAME:-Administrator}
-      SUPER_ADMIN_EMAIL: ${SUPER_ADMIN_EMAIL:-admin@example.test}
-      SUPER_ADMIN_PASSWORD: ${SUPER_ADMIN_PASSWORD:-}
+      SUPER_ADMIN_BOOTSTRAP_ENABLED: "true"
+      SUPER_ADMIN_FIRST_NAME: Local
+      SUPER_ADMIN_LAST_NAME: Administrator
+      SUPER_ADMIN_EMAIL: admin@example.test
+      SUPER_ADMIN_PASSWORD: Admin@12345
     depends_on:
       core-db: {condition: service_healthy}
       minio: {condition: service_healthy}
@@ -71,16 +81,16 @@ services:
     build: ./tecgensoft-turf-service
     ports: ["8081:8081"]
     environment:
-      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8080}
-      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-local}
+      CORS_ALLOWED_ORIGINS: *cors_origins
+      SPRING_PROFILES_ACTIVE: local
       PORT: 8081
-      TURF_API_URL: ${TURF_API_URL:-http://localhost:8081}
+      TURF_API_URL: http://localhost:8081
       DATABASE_URL: jdbc:postgresql://turf-db:5432/tecgensoft_turf
       DATABASE_USERNAME: tecgensoft
-      DATABASE_PASSWORD: ${TURF_DB_PASSWORD}
-      TURF_PAYMENT_WINDOW_MINUTES: ${TURF_PAYMENT_WINDOW_MINUTES:-60}
+      DATABASE_PASSWORD: *turf_db_password
+      TURF_PAYMENT_WINDOW_MINUTES: 60
       CORE_URL: http://tecgensoft-core-service:8080
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
+      INTERNAL_SERVICE_KEY: *internal_service_key
     depends_on:
       turf-db: {condition: service_healthy}
       tecgensoft-core-service: {condition: service_started}
@@ -92,11 +102,11 @@ services:
       PORT: 8000
       CORE_URL: http://tecgensoft-core-service:8080
       TURF_URL: http://tecgensoft-turf-service:8081
-      INTERNAL_SERVICE_KEY: ${INTERNAL_SERVICE_KEY}
-      PLATFORM_ORIGINS: ${PLATFORM_ORIGINS:-https://admin.tecgensoft.com,http://localhost:3000}
-      ALLOW_INSECURE_ORIGINS: ${ALLOW_INSECURE_ORIGINS:-false}
-      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      SSR_CLIENT_IPS: ${SSR_CLIENT_IPS:-}
+      INTERNAL_SERVICE_KEY: *internal_service_key
+      PLATFORM_ORIGINS: https://admin.tecgensoft.com,http://localhost:3000
+      ALLOW_INSECURE_ORIGINS: "true"
+      TRUSTED_PROXIES: ""
+      SSR_CLIENT_IPS: ""
     depends_on:
       tecgensoft-core-service: {condition: service_started}
       tecgensoft-turf-service: {condition: service_started}

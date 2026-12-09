@@ -30,7 +30,6 @@ build/
 !**/src/test/**/build/
 
 .git
-.github
 .vscode
 *.log
 .env
@@ -41,7 +40,6 @@ docker-compose*.yml
 README.md
 .DS_Store
 
-!.env.example
 !README.md
 
 __pycache__/

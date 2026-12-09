@@ -1,0 +1,141 @@
+# Production stack: one Postgres container with two databases (core + turf), Redis, and the three services.
+# The service images are built by GitHub Actions (.github/workflows/main.yml) and pulled from ghcr.io;
+# the server never builds. No env file: every setting lives in this file. Edit the "x-settings" block below on
+# the server, then run:
+#   docker compose -f compose.prod.yml pull
+#   docker compose -f compose.prod.yml up -d
+#
+# Image tags: ":latest" follows main. To pin or roll back, replace it with ":<full commit sha>" of an earlier
+# main commit on all three services.
+#
+# Keep real secrets out of git: commit this file with the CHANGE_ME placeholders and fill them in on the
+# server only. Write a literal "$" in any value as "$$".
+name: tecgensoft-prod
+
+x-settings:
+  # ---- Postgres: superuser + one login role per database ----
+  postgres_password: &postgres_password CHANGE_ME_postgres_superuser_password
+  core_db_password: &core_db_password CHANGE_ME_core_db_password
+  turf_db_password: &turf_db_password CHANGE_ME_turf_db_password
+  # ---- Redis ----
+  redis_password: &redis_password CHANGE_ME_redis_password
+  # ---- Security: generate with `openssl rand -hex 32` ----
+  jwt_secret: &jwt_secret CHANGE_ME_jwt_secret_use_64_hex_characters_from_openssl_rand_hex_32
+  internal_service_key: &internal_service_key CHANGE_ME_internal_service_key_at_least_32_chars
+  # ---- Admin panel origins, comma separated, exact scheme + host ----
+  admin_origins: &admin_origins https://admin.tecgensoft.com
+  # ---- Public URL of this API (shown in turf Swagger) ----
+  public_api_url: &public_api_url https://api.tecgensoft.com
+  # ---- First super admin: "true" for the first start, then "false" ----
+  super_admin_enabled: &super_admin_enabled "true"
+  super_admin_email: &super_admin_email CHANGE_ME_admin@example.com
+  super_admin_password: &super_admin_password CHANGE_ME_super_admin_password
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: *postgres_password
+      POSTGRES_DB: postgres
+      # Read by deploy/postgres/init/01-create-databases.sh on the first start only.
+      CORE_DB_PASSWORD: *core_db_password
+      TURF_DB_PASSWORD: *turf_db_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    # Reachable only from this server (e.g. through an SSH tunnel), never from the internet.
+    ports: ["127.0.0.1:5432:5432"]
+    healthcheck:
+      # -h forces TCP, which only answers after the init scripts finished.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d tecgensoft_turf"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    environment:
+      REDIS_PASSWORD: *redis_password
+    command: ["sh", "-c", "exec redis-server --requirepass \"$$REDIS_PASSWORD\" --appendonly yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  core:
+    image: ghcr.io/rahat9016/tecgensoft-core:latest
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      PORT: 8080
+      DATABASE_URL: jdbc:postgresql://postgres:5432/tecgensoft_core
+      DATABASE_USERNAME: tecgensoft_core
+      DATABASE_PASSWORD: *core_db_password
+      FLYWAY_ENABLED: "true"
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      REDIS_PASSWORD: *redis_password
+      JWT_SECRET: *jwt_secret
+      INTERNAL_SERVICE_KEY: *internal_service_key
+      CORS_ALLOWED_ORIGINS: *admin_origins
+      # File uploads (organization logos, package images). Without real values uploads fail; the API still runs.
+      STORAGE_TYPE: s3
+      S3_REGION: ap-south-1
+      S3_BUCKET_NAME: CHANGE_ME_bucket
+      S3_PUBLIC_BASE_URL: ""
+      AWS_ACCESS_KEY_ID: CHANGE_ME_aws_access_key
+      AWS_SECRET_ACCESS_KEY: CHANGE_ME_aws_secret_key
+      SUPER_ADMIN_BOOTSTRAP_ENABLED: *super_admin_enabled
+      SUPER_ADMIN_FIRST_NAME: Super
+      SUPER_ADMIN_LAST_NAME: Admin
+      SUPER_ADMIN_EMAIL: *super_admin_email
+      SUPER_ADMIN_PASSWORD: *super_admin_password
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+
+  turf:
+    image: ghcr.io/rahat9016/tecgensoft-turf:latest
+    restart: unless-stopped
+    environment:
+      PORT: 8081
+      DATABASE_URL: jdbc:postgresql://postgres:5432/tecgensoft_turf
+      DATABASE_USERNAME: tecgensoft_turf
+      DATABASE_PASSWORD: *turf_db_password
+      CORE_URL: http://core:8080
+      INTERNAL_SERVICE_KEY: *internal_service_key
+      TURF_PAYMENT_WINDOW_MINUTES: 60
+      TURF_API_URL: *public_api_url
+    depends_on:
+      postgres: {condition: service_healthy}
+      core: {condition: service_started}
+
+  gateway:
+    image: ghcr.io/rahat9016/tecgensoft-gateway:latest
+    restart: unless-stopped
+    environment:
+      PORT: 8000
+      CORE_URL: http://core:8080
+      TURF_URL: http://turf:8081
+      INTERNAL_SERVICE_KEY: *internal_service_key
+      PLATFORM_ORIGINS: *admin_origins
+      ALLOW_INSECURE_ORIGINS: "false"
+      # Address or CIDR of the reverse proxy in front of the gateway, e.g. 172.17.0.1
+      TRUSTED_PROXIES: ""
+      # IPs of server-rendering frontends that get higher rate limits.
+      SSR_CLIENT_IPS: ""
+    # Nginx/Caddy on the same server forwards to 127.0.0.1:8000. Use "8000:8000" to expose it directly.
+    ports: ["127.0.0.1:8000:8000"]
+    depends_on:
+      core: {condition: service_started}
+      turf: {condition: service_started}
+
+volumes:
+  postgres_data:
+  redis_data:

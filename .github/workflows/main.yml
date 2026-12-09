@@ -1,0 +1,156 @@
+name: Main Pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-pipeline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.service }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: core
+            module: tecgensoft-core-service
+            database: core-db
+          - service: turf
+            module: tecgensoft-turf-service
+            database: turf-db
+          - service: gateway
+            module: tecgensoft-gateway
+            database: ""
+
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+
+    # Database values match core-db and turf-db in compose.yml (local-only, not production).
+    env:
+      # core: the context test connects to core-db; S3 storage needs no server at startup.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5433/tecgensoft_core
+      SPRING_DATASOURCE_USERNAME: tecgensoft
+      SPRING_DATASOURCE_PASSWORD: local_core_db_password
+      STORAGE_TYPE: s3
+      # turf: TurfIntegrationTest runs only when TEST_TURF_DATABASE_URL is set.
+      TEST_TURF_DATABASE_URL: jdbc:postgresql://localhost:5434/tecgensoft_turf
+      TEST_DATABASE_USERNAME: tecgensoft
+      TEST_DATABASE_PASSWORD: local_turf_db_password
+
+    steps:
+      # 1. Checkout source
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # 2. Java + Maven cache
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '26'
+          cache: maven
+          cache-dependency-path: ${{ matrix.module }}/pom.xml
+
+      # 3. Test database from compose.yml (gateway needs none)
+      - name: Start test database
+        if: matrix.database != ''
+        working-directory: .
+        run: docker compose up -d --wait ${{ matrix.database }}
+
+      # 4. Run all tests
+      - name: Run tests
+        run: ./mvnw -B verify
+
+      # 5. On failure: show the test failure messages on the run summary page
+      - name: Write failure summary
+        if: failure()
+        run: |
+          {
+            echo "## ❌ ${{ matrix.service }} tests failed"
+            echo
+            for f in target/surefire-reports/*.txt; do
+              [ -f "$f" ] || continue
+              if grep -qE "FAILURE|ERROR" "$f"; then
+                echo "### $(basename "$f" .txt)"
+                echo '```'
+                grep -v -E "^\s+at " "$f" | head -60
+                echo '```'
+              fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # 6. Keep full reports for download
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: surefire-reports-${{ matrix.service }}
+          path: ${{ matrix.module }}/target/surefire-reports/
+          retention-days: 7
+
+  docker:
+    name: Build and Push Docker Image (${{ matrix.service }})
+    needs: test
+    # Only main publishes images; pull requests and other branches stop after the tests.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - service: core
+            module: tecgensoft-core-service
+          - service: turf
+            module: tecgensoft-turf-service
+          - service: gateway
+            module: tecgensoft-gateway
+
+    steps:
+      # 1. Checkout source
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # 2. Configure Docker Buildx
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 3. Authenticate to GHCR
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # 4. Build and push image
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.module }}
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ghcr.io/rahat9016/tecgensoft-${{ matrix.service }}:latest
+            ghcr.io/rahat9016/tecgensoft-${{ matrix.service }}:${{ github.sha }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}

@@ -6,6 +6,7 @@ Tecgen Soft is a Spring Boot SaaS backend for organizations, users, roles, permi
 
 - [Architecture and current scope](#architecture-and-current-scope)
 - [Run with Docker Compose](#run-with-docker-compose)
+- [Production deployment](#production-deployment)
 - [Run locally with Java](#run-locally-with-java)
 - [Environment variables](#environment-variables)
 - [Subscription plans and entitlements](#subscription-plans-and-entitlements)
@@ -33,14 +34,15 @@ For public requests Turf resolves the site hostname (`X-Tenant-Host`, set by the
 
 ```text
 pom.xml                         Maven reactor for all modules
-compose.yml                     Local databases, MinIO, and applications
-.env.example                    Compose environment template
+compose.yml                     Local databases, MinIO, and applications (values inline)
+compose.prod.yml                Production stack: one Postgres with two databases, Redis, services (images from ghcr.io)
+deploy/postgres/init/           Creates the two production databases on first start
 tecgensoft-core-service/         Core application and migrations
 tecgensoft-turf-service/         Turf application and migrations
 tecgensoft-gateway/              API gateway (Spring Boot 4.2, Spring Cloud Gateway)
 scripts/gateway-smoke.py         Core, Turf and gateway end-to-end smoke workflow
 scripts/http-smoke.py            Older smoke workflow (targets APIs that no longer exist)
-.github/workflows/main.yml       CI verification workflow
+.github/workflows/main.yml       Tests, then builds the three images and pushes them to ghcr.io
 ```
 
 The root `src/` directory is not a module in the Maven reactor. Active service sources live under the two service directories.
@@ -49,15 +51,9 @@ The root `src/` directory is not a module in the Maven reactor. Active service s
 
 Requirements: Docker Engine/Desktop with Docker Compose v2. Docker builds provide the Java toolchain; host Java is unnecessary for this path.
 
-1. Create the local configuration:
+There is no env file. Every local value (database passwords, JWT secret, internal service key, MinIO login, bootstrap super administrator) is written in `compose.yml`; shared values are in its `x-settings` block. They are local-only values; production uses `compose.prod.yml`.
 
-   ```sh
-   cp .env.example .env
-   ```
-
-2. Edit `.env` and replace every `CHANGE_ME` value with independent secrets. Use at least 32 random characters for `JWT_SECRET` and `INTERNAL_SERVICE_KEY`. The template enables a local super administrator; set its email and password before startup. Do not commit `.env`.
-
-3. Validate and start:
+1. Validate and start:
 
    ```sh
    docker compose config --quiet
@@ -66,49 +62,121 @@ Requirements: Docker Engine/Desktop with Docker Compose v2. Docker builds provid
    docker compose logs -f tecgensoft-core-service tecgensoft-turf-service
    ```
 
-4. Once core has started, open [Swagger UI](http://localhost:8080/swagger-ui/index.html) or [OpenAPI JSON](http://localhost:8080/v3/api-docs). Log in through `/api/v1/auth/login` using the bootstrap credentials from `.env`.
+2. Once core has started, open [Swagger UI](http://localhost:8080/swagger-ui/index.html) or [OpenAPI JSON](http://localhost:8080/v3/api-docs). Log in through `/api/v1/auth/login` as `admin@example.test` / `Admin@12345` (the bootstrap administrator in `compose.yml`).
 
 Core waits for PostgreSQL and MinIO health checks. Turf waits for its database and for core's container to start; core may still be initializing when turf starts. Wait for both application startup messages before sending requests.
 
 Stop the stack with `docker compose down`. Named volumes retain database and object data. `docker compose down -v` deletes that local data permanently; use it only for an intentional reset.
 
+## Production deployment
+
+`compose.prod.yml` runs the production stack on one server: a single PostgreSQL 17 container that holds both databases, Redis, core and turf with the `prod` settings, and the gateway. Only the gateway port is published. There is no env file; every setting is written in `compose.prod.yml`.
+
+The server does not build anything. The **Main Pipeline** workflow (`.github/workflows/main.yml`) tests each service, then builds the three images and pushes them to GitHub Container Registry; the server pulls them.
+
+| Git event | What runs |
+|---|---|
+| Pull request to `main` | Tests for core, turf and gateway |
+| Push to `main` | Tests, then images `ghcr.io/rahat9016/tecgensoft-{core,turf,gateway}:latest` and `:<full commit sha>` |
+| Actions tab, **Run workflow** | The same as a push when run on `main`; tests only on other branches |
+
+An image is pushed only when the tests of all three services pass. The workflow pushes with the built-in `GITHUB_TOKEN`; no repository secret is needed.
+
+| Container | Purpose | Reachable from |
+|---|---|---|
+| `postgres` | Databases `tecgensoft_core` (role `tecgensoft_core`) and `tecgensoft_turf` (role `tecgensoft_turf`) | Other containers; `127.0.0.1:5432` on the server |
+| `redis` | Token revocation and cache for core | Other containers |
+| `core`, `turf` | Services; Flyway creates and migrates their tables on startup | Other containers |
+| `gateway` | Public API on port 8000 | `127.0.0.1:8000` on the server |
+
+`deploy/postgres/init/01-create-databases.sh` creates both databases and their login roles the first time the `postgres_data` volume is empty. Each role can connect only to its own database. Postgres does not run init scripts again on an existing volume, so changing a database password later needs `ALTER ROLE` inside Postgres as well as the new value in `compose.prod.yml`.
+
+The server needs only two files from this repository, not a clone:
+
+```text
+/opt/tecgensoft/compose.prod.yml
+/opt/tecgensoft/deploy/postgres/init/01-create-databases.sh
+```
+
+1. Copy them from your computer and keep the script executable:
+
+   ```sh
+   ssh user@server 'mkdir -p /opt/tecgensoft/deploy/postgres/init'
+   scp compose.prod.yml user@server:/opt/tecgensoft/
+   scp deploy/postgres/init/01-create-databases.sh user@server:/opt/tecgensoft/deploy/postgres/init/
+   ssh user@server 'chmod 600 /opt/tecgensoft/compose.prod.yml; chmod 755 /opt/tecgensoft/deploy/postgres/init/01-create-databases.sh'
+   ```
+
+2. On the server, edit the `x-settings` block at the top of `compose.prod.yml` and replace every `CHANGE_ME` value (`openssl rand -hex 32` generates a secret). The S3 values for file uploads are under the `core` service. Write a literal `$` as `$$`.
+
+   Keep real secrets out of git: commit the file with the `CHANGE_ME` placeholders and fill in the values only on the server.
+
+3. Log the server in to GitHub Container Registry once. New ghcr.io packages are private, so create a GitHub personal access token (classic) with only the `read:packages` scope and use it as the password:
+
+   ```sh
+   docker login ghcr.io -u rahat9016
+   ```
+
+   Docker stores the login in `~/.docker/config.json`. If the packages are made public (GitHub → Packages → package settings), this step is unnecessary.
+
+4. Pull and start:
+
+   ```sh
+   cd /opt/tecgensoft
+   docker compose -f compose.prod.yml pull
+   docker compose -f compose.prod.yml up -d
+   docker compose -f compose.prod.yml ps
+   docker compose -f compose.prod.yml logs -f core turf gateway
+   ```
+
+5. After the first successful login with the bootstrap super administrator, set `super_admin_enabled` to `"false"` and run the `up -d` command again.
+
+6. Put a TLS reverse proxy (Nginx or Caddy) in front of the gateway, forward `api.<domain>` to `127.0.0.1:8000`, and set the proxy's address in the gateway's `TRUSTED_PROXIES`. List every admin panel origin in `admin_origins`.
+
+Release a new version: push to `main`, wait for the **Main Pipeline** workflow to finish, then on the server run `pull` and `up -d` again. Only containers whose image changed are recreated; Flyway applies new migrations on startup. Back up both databases before each release.
+
+Roll back: replace `:latest` with the full commit SHA of an earlier `main` commit (for example `:3f9c1e2…`, shown on the commit page) on the `core`, `turf` and `gateway` images in `compose.prod.yml`, then run `pull` and `up -d`. A rollback does not undo database migrations that the newer version already applied.
+
+If `compose.prod.yml` or the init script changes in git, copy the changed file to the server again and re-enter the real values; the server copy holds the secrets and is not overwritten automatically.
+
+Without real S3 values the API runs, but logo and package image uploads fail.
+
+Back up and restore one database:
+
+```sh
+docker compose -f compose.prod.yml exec -T postgres \
+  pg_dump -U postgres -Fc tecgensoft_core > core-$(date +%F).dump
+docker compose -f compose.prod.yml exec -T postgres \
+  pg_restore -U postgres -d tecgensoft_core --clean --if-exists < core-2026-12-09.dump
+```
+
+Use `tecgensoft_turf` for the turf database. To open `psql` from your own computer, tunnel first: `ssh -L 5432:127.0.0.1:5432 user@server`.
+
 ## Run locally with Java
 
 Requirements: JDK 26, PostgreSQL databases for Core and Turf, and Maven or the included module Maven wrappers. Docker Compose is optional if those dependencies are already running locally.
 
-If using Docker Compose for infrastructure, configure `.env` and run:
+To run only the infrastructure from Compose:
 
 ```sh
 docker compose up -d core-db turf-db minio
 ```
 
-In each application terminal, load your trusted local configuration:
+Start core in the first terminal. The `local` profile reads its datasource from `application-local.yml`; core needs only the two secrets below:
 
 ```sh
-set -a
-. ./.env
-set +a
-```
-
-When sourcing `.env`, use shell-compatible assignments and quote values containing spaces or shell metacharacters. Spring Boot does not automatically load this root `.env` file.
-
-Start core in the first terminal:
-
-```sh
-export SPRING_PROFILES_ACTIVE=local
-export DATABASE_URL=jdbc:postgresql://localhost:5433/tecgensoft_core
-export DATABASE_USERNAME=tecgensoft
-export DATABASE_PASSWORD="$CORE_DB_PASSWORD"
-export MINIO_URL=http://localhost:9000
+export JWT_SECRET=320760df18d1b17a92939e4cb9623a3f9356f966077ff1b1df4b364e6a1ad55e
+export INTERNAL_SERVICE_KEY=local_internal_service_key_32_characters
 sh tecgensoft-core-service/mvnw -f tecgensoft-core-service/pom.xml spring-boot:run
 ```
 
-Start turf in a second terminal after loading `.env` there. For your local PostgreSQL database, use port 5433 and database `tecgensoft_turf`:
+Start turf in a second terminal. For your local PostgreSQL database, use port 5433 and database `tecgensoft_turf`:
 
 ```sh
 export DATABASE_URL=jdbc:postgresql://localhost:5433/tecgensoft_turf
-export DATABASE_PASSWORD="$TURF_DB_PASSWORD"
+export DATABASE_PASSWORD=your_local_postgres_password
 export CORE_URL=http://localhost:8080
+export INTERNAL_SERVICE_KEY=local_internal_service_key_32_characters
 sh tecgensoft-turf-service/mvnw -f tecgensoft-turf-service/pom.xml spring-boot:run
 ```
 
@@ -118,24 +186,16 @@ On Windows use the corresponding `mvnw.cmd` scripts and your shell's environment
 
 ### Local Compose configuration
 
-These variables are defined in [`.env.example`](.env.example) and consumed by [compose.yml](compose.yml).
+`compose.yml` writes every value directly; shared ones sit in its `x-settings` block and are reused with YAML anchors.
 
-| Variable | Purpose / template behavior |
+| Setting | Purpose |
 | --- | --- |
-| `CORE_DB_PASSWORD` | Core PostgreSQL password; passed to core as `DATABASE_PASSWORD` |
-| `TURF_DB_PASSWORD` | Turf PostgreSQL password; passed to turf as `DATABASE_PASSWORD` |
-| `JWT_SECRET` | Core user JWT signing secret |
-| `INTERNAL_SERVICE_KEY` | Shared key for core/turf internal calls; keep separate from the JWT secret |
-| `MINIO_ROOT_USER` | MinIO username; template uses `tecgensoft-local` |
-| `MINIO_ROOT_PASSWORD` | MinIO password and core storage credential |
-| `ORGANIZATION_ADMIN_EMAIL_DOMAIN` | Generated organization-admin email domain; template uses `legacy.local` |
-| `ORGANIZATION_ADMIN_COMMON_PASSWORD` | Organization-admin initial/activation password |
-| `SUPER_ADMIN_BOOTSTRAP_ENABLED` | Enables bootstrap account creation; template `true`, application/Compose fallback `false` |
-| `SUPER_ADMIN_FIRST_NAME` | Bootstrap administrator first name |
-| `SUPER_ADMIN_LAST_NAME` | Bootstrap administrator last name |
-| `SUPER_ADMIN_EMAIL` | Bootstrap administrator login email |
-| `SUPER_ADMIN_PASSWORD` | Bootstrap administrator password |
-| `CORS_ALLOWED_ORIGINS` | Comma-separated frontend origins; Compose defaults to `http://localhost:3000` |
+| `core_db_password`, `turf_db_password` | PostgreSQL passwords; passed to the services as their datasource password |
+| `jwt_secret` | Core user JWT signing secret |
+| `internal_service_key` | Shared key for core, turf and gateway internal calls |
+| `minio_user`, `minio_password` | MinIO login and core storage credential |
+| `cors_origins` | Comma-separated frontend origins |
+| `SUPER_ADMIN_*` (core service) | Bootstrap super administrator, `admin@example.test` / `Admin@12345` |
 
 ### Application and production configuration
 
@@ -157,7 +217,7 @@ These variables are defined in [`.env.example`](.env.example) and consumed by [c
 | `S3_BUCKET_NAME` | Core/prod | Default `familie-munshi-storage`; set your deployment bucket |
 | `S3_PUBLIC_BASE_URL` | Core/prod | Optional public URL base |
 
-S3 uses the AWS SDK credential provider chain, such as a runtime IAM role or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary credentials). The local Compose stack supplies neither Redis nor production S3 infrastructure. Changing `.env` alone does not forward extra production settings into containers; update deployment environment mappings accordingly.
+S3 uses the AWS SDK credential provider chain, such as a runtime IAM role or `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` (and `AWS_SESSION_TOKEN` for temporary credentials). The local Compose stack supplies neither Redis nor production S3 infrastructure; `compose.prod.yml` adds Redis and the S3 settings.
 
 Access tokens last 15 minutes; refresh tokens last 7 days in the checked-in core configuration. Core uploads allow `jpg,jpeg,png,webp,pdf`, up to 10 MB per file/request.
 
@@ -395,7 +455,7 @@ python3 scripts/gateway-smoke.py
 
 The script requires Python 3, `psql`, Java, and the three packaged JARs from the build. It starts core, turf and the gateway on ports `18080`, `18081` and `18000`, then checks onboarding, tenant isolation, booking, administration, CORS, concurrency, suspension and a core outage. It writes to the supplied databases; never use production or shared databases.
 
-CI creates separate integration and smoke databases, runs `mvn -B verify`, executes the HTTP smoke script, and validates Compose configuration.
+CI (`.github/workflows/main.yml`) runs `./mvnw -B verify` for each service. Core's context test and turf's `TurfIntegrationTest` use the `core-db` and `turf-db` containers from `compose.yml`; core runs with `STORAGE_TYPE=s3` there so no MinIO is needed. The image builds themselves skip tests (`-Dmaven.test.skip=true`) because the test job has already run them. CI does not run the smoke script.
 
 ## Implementation plan
 
@@ -414,7 +474,7 @@ This is a repository-based status and proposed continuation plan, not a committe
 
 ## Troubleshooting
 
-- **Missing environment placeholder:** configure `.env` for Compose; export variables explicitly when running Java. `CORE_DB_PASSWORD` / `TURF_DB_PASSWORD` must be mapped to the application's `DATABASE_PASSWORD` for host runs.
+- **Missing environment placeholder:** Compose files carry every value inline; when running Java directly, export `JWT_SECRET`, `INTERNAL_SERVICE_KEY` and (for turf) `DATABASE_URL` / `DATABASE_PASSWORD` first.
 - **Database authentication fails after changing passwords:** PostgreSQL's existing volume retains initialized credentials. Update the database credentials deliberately or reset only disposable volumes.
 - **Unsupported Java release:** both modules target Java 26. Check `java -version`, `JAVA_HOME`, and `mvn -version`.
 - **Turf cannot reach core:** host runs need `CORE_URL=http://localhost:8080`; containers use the Compose service hostname. Match `INTERNAL_SERVICE_KEY` across both services.

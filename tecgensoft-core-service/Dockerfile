@@ -18,7 +18,7 @@ RUN ./mvnw -B dependency:go-offline
 COPY src/ src/
 
 # Package Spring Boot application
-RUN ./mvnw -B -DskipTests clean package \
+RUN ./mvnw -B -Dmaven.test.skip=true clean package \
     && cp target/backend-*.jar /build/app.jar
 
 
